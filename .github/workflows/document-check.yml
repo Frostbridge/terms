@@ -1,0 +1,53 @@
+name: Document check
+
+# Runs on every pull request and on pushes to main. Once this workflow is on
+# main, the "document-check" job becomes a required status check, so a pull
+# request cannot merge until the published document validates.
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  document-check:
+    name: document-check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Validate the published document
+        shell: python
+        run: |
+          import glob, re, sys
+
+          files = sorted(glob.glob("*.txt"))
+          if not files:
+              sys.exit("no .txt document at the repository root")
+
+          problems = []
+          for path in files:
+              data = open(path, "rb").read()
+              try:
+                  text = data.decode("utf-8")
+              except UnicodeDecodeError as err:
+                  problems.append(f"{path}: not valid UTF-8 ({err})")
+                  continue
+              if len(text.strip()) < 200:
+                  problems.append(f"{path}: document is empty or truncated ({len(data)} bytes)")
+              for number, line in enumerate(text.splitlines(), 1):
+                  if re.match(r"^(<{7}|={7}|>{7})( |$)", line):
+                      problems.append(f"{path}:{number}: unresolved merge-conflict marker")
+              stray = sorted({c for c in text if ord(c) < 32 and c not in "\t\r\n"})
+              if stray:
+                  problems.append(f"{path}: control characters present: {[hex(ord(c)) for c in stray]}")
+              if not re.search(r"(?i)\b(effective|last updated|updated on|version)\b", text):
+                  problems.append(f"{path}: no effective-date, last-updated or version line")
+
+          if problems:
+              print("\n".join(problems))
+              sys.exit(1)
+          print("ok: " + ", ".join(files))
